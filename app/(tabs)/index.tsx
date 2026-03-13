@@ -14,6 +14,7 @@ import { Rajdhani_700Bold } from "@expo-google-fonts/rajdhani";
 import { Inter_400Regular, Inter_600SemiBold } from "@expo-google-fonts/inter";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { supabase } from "../../lib/supabase";
+import { ErrorCard } from "../../components/ErrorCard";
 import { useAuthStore } from "../../stores/authStore";
 import { useRaceStore } from "../../stores/raceStore";
 import type { ScoreBreakdown } from "../../lib/scoring";
@@ -158,6 +159,7 @@ export default function HomeScreen() {
   const [lastScore, setLastScore] = useState<Score | null>(null);
   const [topProfiles, setTopProfiles] = useState<Profile[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
+  const [fetchError, setFetchError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [lastRaceOpen, setLastRaceOpen] = useState(true);
 
@@ -175,34 +177,44 @@ export default function HomeScreen() {
   // ── Data fetching ──────────────────────────
 
   const loadData = useCallback(async () => {
-    await fetchNextRace();
+    try {
+      setFetchError(false);
+      await fetchNextRace();
 
-    if (!profile?.id) return;
+      if (!profile?.id) { setDataLoading(false); return; }
 
-    const [scoreRes, leaderRes] = await Promise.all([
-      supabase
-        .from("scores")
-        .select("*")
-        .eq("user_id", profile.id)
-        .order("scored_at", { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-      supabase
-        .from("profiles")
-        .select("*")
-        .order("total_points", { ascending: false })
-        .limit(3),
-    ]);
+      const [scoreRes, leaderRes] = await Promise.all([
+        supabase
+          .from("scores")
+          .select("*")
+          .eq("user_id", profile.id)
+          .order("scored_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        supabase
+          .from("profiles")
+          .select("*")
+          .order("total_points", { ascending: false })
+          .limit(3),
+      ]);
 
-    setLastScore(scoreRes.data ?? null);
-    setTopProfiles(leaderRes.data ?? []);
-    setDataLoading(false);
+      if (scoreRes.error) throw scoreRes.error;
+      if (leaderRes.error) throw leaderRes.error;
+
+      setLastScore(scoreRes.data ?? null);
+      setTopProfiles(leaderRes.data ?? []);
+      setDataLoading(false);
+    } catch {
+      setFetchError(true);
+      setDataLoading(false);
+    }
   }, [profile?.id]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
+    setFetchError(false);
     await loadData();
     setRefreshing(false);
   }, [loadData]);
@@ -239,6 +251,14 @@ export default function HomeScreen() {
             </Text>
           </View>
         </View>
+
+        {/* ── Error state ── */}
+        {fetchError && (
+          <ErrorCard
+            message="Could not load data. Pull down to retry."
+            onRetry={loadData}
+          />
+        )}
 
         {/* ── 2. NEXT RACE CARD ── */}
         <View style={styles.card}>

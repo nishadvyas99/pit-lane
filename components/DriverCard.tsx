@@ -7,6 +7,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
 
 // ─────────────────────────────────────────────
 // DRIVER DATA
@@ -109,7 +110,10 @@ export function DriverCard({
   return (
     <Animated.View style={{ transform: [{ scale }], opacity: isDisabled ? 0.35 : 1 }}>
       <Pressable
-        onPress={isDisabled ? undefined : onPress}
+        onPress={isDisabled ? undefined : () => {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          onPress();
+        }}
         onPressIn={handlePressIn}
         onPressOut={handlePressOut}
         style={[

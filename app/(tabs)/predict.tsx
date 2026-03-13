@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Animated,
   ScrollView,
@@ -20,6 +20,9 @@ import { PodiumPicker } from "../../components/PredictionForm/PodiumPicker";
 import { PropBets } from "../../components/PredictionForm/PropBets";
 import { HeadToHead } from "../../components/PredictionForm/HeadToHead";
 import type { H2HMatchup } from "../../lib/supabase";
+import { useToast } from "../../components/Toast";
+import { ErrorCard } from "../../components/ErrorCard";
+import * as Haptics from "expo-haptics";
 
 // ─────────────────────────────────────────────
 // CONSTANTS
@@ -36,10 +39,8 @@ const C = {
   lockedBg:     "#0F0F0F",
   progressBg:   "#1A1A1A",
   progressFill: "#E8002D",
-  toastBg:      "#0D2B14",
-  toastBorder:  "#1A6B2A",
-  toastText:    "#4ADE80",
   warnText:     "#F59E0B",
+  readyColor:   "#4ADE80",
 };
 
 const ONE_HOUR_MS  = 60 * 60 * 1000;
@@ -120,30 +121,6 @@ function LockedCard() {
 }
 
 // ─────────────────────────────────────────────
-// TOAST
-// ─────────────────────────────────────────────
-
-interface ToastProps { message: string }
-
-function Toast({ message }: ToastProps) {
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(20)).current;
-
-  useEffect(() => {
-    Animated.parallel([
-      Animated.spring(opacity,     { toValue: 1, useNativeDriver: true, speed: 20, bounciness: 0 }),
-      Animated.spring(translateY,  { toValue: 0, useNativeDriver: true, speed: 20, bounciness: 4 }),
-    ]).start();
-  }, []);
-
-  return (
-    <Animated.View style={[styles.toast, { opacity, transform: [{ translateY }] }]}>
-      <Text style={styles.toastText}>{message}</Text>
-    </Animated.View>
-  );
-}
-
-// ─────────────────────────────────────────────
 // PREDICT SCREEN
 // ─────────────────────────────────────────────
 
@@ -163,8 +140,9 @@ export default function PredictScreen() {
   const [countdownMs, setCountdownMs] = useState(
     nextRace ? msUntilRace(nextRace.race_start) : Infinity
   );
-  const [toast, setToast] = useState<string | null>(null);
+  const [fetchError, setFetchError] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const { showToast } = useToast();
 
   const [fontsLoaded] = useFonts({ Rajdhani_700Bold, Inter_400Regular, Inter_600SemiBold });
 
@@ -173,7 +151,8 @@ export default function PredictScreen() {
   useEffect(() => {
     if (!user?.id || !nextRace?.id) return;
     clearPrediction();
-    fetchExistingPrediction(user.id, nextRace.id);
+    setFetchError(false);
+    fetchExistingPrediction(user.id, nextRace.id).catch(() => setFetchError(true));
   }, [user?.id, nextRace?.id]);
 
   // ── Live countdown ─────────────────────────
@@ -188,14 +167,6 @@ export default function PredictScreen() {
     return () => clearInterval(id);
   }, [nextRace?.race_start]);
 
-  // ── Toast auto-dismiss ─────────────────────
-
-  useEffect(() => {
-    if (!toast) return;
-    const id = setTimeout(() => setToast(null), 3000);
-    return () => clearTimeout(id);
-  }, [toast]);
-
   // ── Submit ─────────────────────────────────
 
   const handleSubmit = useCallback(async () => {
@@ -203,7 +174,8 @@ export default function PredictScreen() {
     setSubmitError(null);
     try {
       await submitPrediction(user.id, nextRace.id);
-      setToast("Picks locked in! 🏁");
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      showToast("Picks locked in! 🏁", "success");
     } catch (err: unknown) {
       setSubmitError(err instanceof Error ? err.message : "Submission failed.");
     }
@@ -238,7 +210,7 @@ export default function PredictScreen() {
       <SafeAreaView style={styles.safe} edges={["top"]}>
         <View style={styles.centerFill}>
           <Ionicons name="flag-outline" size={40} color={C.subtext} />
-          <Text style={styles.emptyText}>No upcoming race to predict.</Text>
+          <Text style={styles.emptyText}>Season hasn't started yet. Check back soon!</Text>
         </View>
       </SafeAreaView>
     );
@@ -250,13 +222,6 @@ export default function PredictScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      {/* Toast */}
-      {toast && (
-        <View style={styles.toastContainer}>
-          <Toast message={toast} />
-        </View>
-      )}
-
       {/* Scrollable content */}
       <ScrollView
         style={styles.scroll}
@@ -266,6 +231,18 @@ export default function PredictScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
+        {/* ── Fetch error ── */}
+        {fetchError && (
+          <ErrorCard
+            message="Could not load your prediction. Tap to retry."
+            onRetry={() => {
+              if (!user?.id || !nextRace?.id) return;
+              setFetchError(false);
+              fetchExistingPrediction(user.id, nextRace.id).catch(() => setFetchError(true));
+            }}
+          />
+        )}
+
         {/* ── Race header ── */}
         <View style={styles.raceHeader}>
           <View style={{ flex: 1 }}>
@@ -491,7 +468,7 @@ const styles = StyleSheet.create({
   progressReady: {
     fontFamily: "Inter_600SemiBold",
     fontSize: 12,
-    color: C.toastText,
+    color: C.readyColor,
   },
   progressTrack: {
     height: 3,
@@ -533,27 +510,4 @@ const styles = StyleSheet.create({
     letterSpacing: 2,
   },
 
-  // Toast
-  toastContainer: {
-    position: "absolute",
-    top: 60,
-    left: 20,
-    right: 20,
-    zIndex: 999,
-  },
-  toast: {
-    backgroundColor: C.toastBg,
-    borderWidth: 1,
-    borderColor: C.toastBorder,
-    borderRadius: 10,
-    paddingVertical: 13,
-    paddingHorizontal: 18,
-    alignItems: "center",
-  },
-  toastText: {
-    fontFamily: "Inter_600SemiBold",
-    fontSize: 15,
-    color: C.toastText,
-    letterSpacing: 0.2,
-  },
 });

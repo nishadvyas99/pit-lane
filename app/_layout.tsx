@@ -3,7 +3,9 @@ import { View, StyleSheet } from "react-native";
 import { Stack, useRouter, useSegments } from "expo-router";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
+import * as Linking from "expo-linking";
 import { supabase } from "../lib/supabase";
+import { ToastProvider } from "../components/Toast";
 import type { Session } from "@supabase/supabase-js";
 
 // ─────────────────────────────────────────────
@@ -18,6 +20,33 @@ export default function RootLayout() {
   // false = no session
   // Session = authenticated
   const [session, setSession] = useState<Session | null | undefined>(undefined);
+
+  // ── Deep link handler ─────────────────────
+
+  useEffect(() => {
+    // Handle deep links that arrive while the app is already open
+    const sub = Linking.addEventListener("url", ({ url }) => {
+      handleDeepLink(url);
+    });
+
+    // Handle deep link that cold-started the app
+    Linking.getInitialURL().then((url) => {
+      if (url) handleDeepLink(url);
+    });
+
+    return () => sub.remove();
+  }, []);
+
+  function handleDeepLink(url: string) {
+    // Expected format: pitlane://join/XK9P2R
+    const parsed = Linking.parse(url);
+    if (parsed.hostname === "join" && parsed.path) {
+      const code = parsed.path.replace("/", "").toUpperCase();
+      if (code.length === 6) {
+        router.push({ pathname: "/(auth)/group", params: { code } });
+      }
+    }
+  }
 
   // ── Session bootstrap + live listener ─────
 
@@ -61,8 +90,10 @@ export default function RootLayout() {
   if (session === undefined) {
     return (
       <SafeAreaProvider>
-        <StatusBar style="light" />
-        <View style={styles.splash} />
+        <ToastProvider>
+          <StatusBar style="light" />
+          <View style={styles.splash} />
+        </ToastProvider>
       </SafeAreaProvider>
     );
   }
@@ -71,11 +102,15 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style="light" />
-      <Stack screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="(auth)" />
-        <Stack.Screen name="(tabs)" />
-      </Stack>
+      <ToastProvider>
+        <StatusBar style="light" />
+        <Stack screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="(auth)" />
+          <Stack.Screen name="(tabs)" />
+        </Stack>
+        {/* group.tsx lives outside (auth) so the route guard doesn't redirect
+            authenticated users away from it during onboarding */}
+      </ToastProvider>
     </SafeAreaProvider>
   );
 }
